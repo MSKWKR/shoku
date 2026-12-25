@@ -1,5 +1,6 @@
 """Asks Claude what a photo shows. The photo itself is not kept."""
 
+import asyncio
 import base64
 import logging
 from contextlib import closing
@@ -17,6 +18,7 @@ log = logging.getLogger(__name__)
 
 # The app sends 480 px squares of about 50 KB.
 MAX_PHOTO = 600 * 1024
+MAX_CONCURRENT_CALLS = 4
 
 _PROMPT = """這是家人在台灣用手機拍的照片，要放進買菜清單。請寫出照片裡最主要的那一樣要買的東西。
 
@@ -53,6 +55,7 @@ class Namer:
     def __init__(self, settings: Settings, http_client=None):
         key = settings.anthropic_api_key.get_secret_value()
         self._settings = settings
+        self._inflight = asyncio.Semaphore(MAX_CONCURRENT_CALLS)
         self._client = (
             anthropic.AsyncAnthropic(
                 api_key=key, timeout=15.0, max_retries=1, http_client=http_client
@@ -68,10 +71,11 @@ class Namer:
     async def name(self, jpeg: bytes) -> NamingResponse:
         if self._client is None:
             return NamingResponse(status="unavailable")
-        if not self._take_call():
-            log.warning("photo naming paused: daily limit reached")
-            return NamingResponse(status="unavailable")
-        answer = await self._ask(jpeg)
+        async with self._inflight:
+            if not await asyncio.to_thread(self._take_call):
+                log.warning("photo naming paused: daily limit reached")
+                return NamingResponse(status="unavailable")
+            answer = await self._ask(jpeg)
         if answer is None:
             return NamingResponse(status="unavailable")
         return NamingResponse(status="named" if answer else "unsure", name=answer)
