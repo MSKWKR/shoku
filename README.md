@@ -68,6 +68,7 @@ afterwards add the icon again.
 | Backup now (automatic at 03:00) | `docker compose exec backup python backup.py run` |
 | Update | back up, `git pull`, `docker compose up -d --build` |
 | Update on TrueNAS | click **Update** on the app; it follows `<docker-hub-user>/shoku:latest`. To go back, use `shoku:sha-<commit>` |
+| Go back past a database change | an older version does not open a newer database: use `shoku:sha-<commit>` and restore a backup made before the update |
 | Restore | `docker compose stop shoku backup`, then `docker compose run --rm backup python backup.py restore /backups/<file> --yes`, then `docker compose up -d` |
 | Change the family code | new `SHOKU_TOKEN` in `.env`, `docker compose up -d`, then enter it in 設定 on every phone |
 
