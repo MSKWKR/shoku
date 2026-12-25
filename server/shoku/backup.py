@@ -22,7 +22,7 @@ log = logging.getLogger(__name__)
 
 _NAME = re.compile(r"shoku-([0-9]{8}T[0-9]{6}Z)\.db")
 _STAMP = "%Y%m%dT%H%M%SZ"
-_TABLES = {"items", "photos", "meta"}
+_TABLES = {"items", "meta"}
 _SIDECARS = ("-wal", "-shm", "-journal")
 _TEMP = ".tmp-"
 _RESTORE_TEMP = ".restore-tmp-"

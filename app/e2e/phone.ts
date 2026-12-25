@@ -26,6 +26,8 @@ export class Phone {
 
   /** Adds things by their picture buttons and returns to the list. */
   async add(...names: string[]): Promise<void> {
+    // A person needs longer than this to find the button; quicker counts as a double tap.
+    await this.page.waitForTimeout(400)
     await this.button('＋ 加東西').click()
     for (const name of names) {
       await this.button(name).click()

@@ -1,5 +1,5 @@
 import Dexie, { type Table } from 'dexie'
-import type { StoredItem, StoredPhoto } from './types'
+import type { StoredItem } from './types'
 
 interface MetaRow {
   key: string
@@ -8,7 +8,6 @@ interface MetaRow {
 
 class ShokuDb extends Dexie {
   items!: Table<StoredItem, string>
-  photos!: Table<StoredPhoto, string>
   meta!: Table<MetaRow, string>
 
   constructor() {
@@ -18,6 +17,22 @@ class ShokuDb extends Dexie {
       photos: 'id, uploaded',
       meta: 'key',
     })
+    // Photos are no longer kept, nor are items that were only a photo.
+    this.version(2)
+      .stores({ items: 'id', photos: null })
+      .upgrade((tx) =>
+        tx
+          .table('items')
+          .toCollection()
+          .modify((item, ref) => {
+            if (item.name) {
+              delete item.photo
+              delete item.naming
+            } else {
+              delete (ref as { value?: unknown }).value
+            }
+          }),
+      )
   }
 }
 

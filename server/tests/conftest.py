@@ -62,7 +62,6 @@ def item(at=OLD, **overrides) -> dict:
         "done_at": at,
         "removed": 0,
         "removed_at": at,
-        "photo": None,
         "added_by": "媽媽",
         "created_at": at,
     }

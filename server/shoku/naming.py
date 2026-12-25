@@ -1,21 +1,22 @@
-"""Asks Claude what a photo shows. Every answer is kept, so a photo is paid for once."""
+"""Asks Claude what a photo shows. The photo itself is not kept."""
 
-import asyncio
 import base64
 import logging
-import sqlite3
 from contextlib import closing
 from typing import Literal
 
 import anthropic
 from pydantic import BaseModel, Field, ValidationError
 
-from shoku import db, photos
+from shoku import db
 from shoku.clock import ago_iso, now_iso
 from shoku.config import Settings
 from shoku.models import MAX_NAME
 
 log = logging.getLogger(__name__)
+
+# The app sends 480 px squares of about 50 KB.
+MAX_PHOTO = 600 * 1024
 
 _PROMPT = """這是家人在台灣用手機拍的照片，要放進買菜清單。請寫出照片裡最主要的那一樣要買的東西。
 
@@ -33,10 +34,14 @@ class Answer(BaseModel):
 
 
 class NamingResponse(BaseModel):
-    """named: use `name`. unsure and off: do not ask again. later: ask again another time."""
+    """named: use `name`. unavailable: no key, the daily limit, or Claude could not be asked."""
 
-    status: Literal["named", "unsure", "off", "later"]
+    status: Literal["named", "unsure", "unavailable"]
     name: str = ""
+
+
+def looks_like_jpeg(data: bytes) -> bool:
+    return data.startswith(b"\xff\xd8\xff") and data.rstrip(b"\x00").endswith(b"\xff\xd9")
 
 
 def clean(answer: Answer) -> str:
@@ -50,46 +55,30 @@ class Namer:
         self._settings = settings
         self._client = (
             anthropic.AsyncAnthropic(
-                api_key=key, timeout=20.0, max_retries=1, http_client=http_client
+                api_key=key, timeout=15.0, max_retries=1, http_client=http_client
             )
             if key
             else None
         )
-        # One at a time: two phones asking about one photo must not pay twice.
-        self._lock = asyncio.Lock()
 
     async def close(self) -> None:
         if self._client:
             await self._client.close()
 
-    async def name(self, photo_id: str) -> NamingResponse | None:
-        """None if there is no such photo."""
-        async with self._lock:
-            with closing(db.connect(self._settings.db_path)) as conn:
-                row = conn.execute("SELECT answer FROM photos WHERE id = ?", (photo_id,)).fetchone()
-                if row is None:
-                    return None
-                answer = row["answer"]
-                if answer is None:
-                    if self._client is None:
-                        return NamingResponse(status="off")
-                    if not self._take_call(conn):
-                        log.warning("photo naming paused: daily limit reached")
-                        return NamingResponse(status="later")
-                    answer = await self._ask(photos.load(conn, photo_id))
-                    if answer is None:
-                        return NamingResponse(status="later")
-                    with db.transaction(conn):
-                        conn.execute(
-                            "UPDATE photos SET answer = ? WHERE id = ?", (answer, photo_id)
-                        )
-        if not answer:
-            return NamingResponse(status="unsure")
-        return NamingResponse(status="named", name=answer)
+    async def name(self, jpeg: bytes) -> NamingResponse:
+        if self._client is None:
+            return NamingResponse(status="unavailable")
+        if not self._take_call():
+            log.warning("photo naming paused: daily limit reached")
+            return NamingResponse(status="unavailable")
+        answer = await self._ask(jpeg)
+        if answer is None:
+            return NamingResponse(status="unavailable")
+        return NamingResponse(status="named" if answer else "unsure", name=answer)
 
-    def _take_call(self, conn: sqlite3.Connection) -> bool:
+    def _take_call(self) -> bool:
         """Count one paid request, unless the last 24 hours already had too many."""
-        with db.transaction(conn):
+        with closing(db.connect(self._settings.db_path)) as conn, db.transaction(conn):
             conn.execute("DELETE FROM naming_calls WHERE at < ?", (ago_iso(days=1),))
             used = conn.execute("SELECT count(*) FROM naming_calls").fetchone()[0]
             if used >= self._settings.photo_daily_limit:

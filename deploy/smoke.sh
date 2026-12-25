@@ -99,12 +99,11 @@ json() {
 }
 
 milk=00000000-0000-4000-8000-000000000001
-photo=00000000-0000-4000-8000-000000000002
 item() { # removed removed_at
   at=2026-01-31T08:00:00.000Z
   printf '{"id":"%s","name":"smoke milk","name_at":"%s","qty":2,"qty_at":"%s","done":0,"done_by":"",
-    "done_at":"%s","removed":%s,"removed_at":"%s","photo":"%s","added_by":"","created_at":"%s"}' \
-    "$milk" "$at" "$at" "$at" "$1" "$2" "$photo" "$at"
+    "done_at":"%s","removed":%s,"removed_at":"%s","added_by":"","created_at":"%s"}' \
+    "$milk" "$at" "$at" "$at" "$1" "$2" "$at"
 }
 
 removed_flags='[i["removed"] for i in d["changes"]["items"]]'
@@ -128,16 +127,11 @@ script=$(grep -o '/assets/[^"]*\.js' <<<"$page" | head -1)
   fail "another origin was not 403"
 
 say "sync round trip survives recreation"
-printf '\xff\xd8\xff smoke \xff\xd9' >"$tmp/photo.jpg"
-[[ $(status_of -X PUT -H "Authorization: Bearer $token" --data-binary "@$tmp/photo.jpg" \
-  "$base/api/v1/photos/$photo") == 204 ]] || fail "photo upload"
 server_id=$(sync "[$(item 0 2026-01-31T08:00:00.000Z)]" | json 'd["server_id"]')
 start --force-recreate shoku
 pulled=$(sync '[]')
 [[ $(json "$removed_flags" <<<"$pulled") == "[0]" ]] || fail "item lost: $pulled"
 [[ $(json 'd["server_id"]' <<<"$pulled") == "$server_id" ]] || fail "server_id changed"
-curl -fsS --max-time 10 -H "Authorization: Bearer $token" "$base/api/v1/photos/$photo" |
-  cmp - "$tmp/photo.jpg" || fail "photo changed"
 
 say "uid 10001, read-only root, no capabilities"
 for service in shoku backup; do
@@ -187,8 +181,10 @@ pulled=$(sync '[]')
 [[ $(json "$removed_flags" <<<"$pulled") == "[0]" ]] || fail "restore did not bring the item back"
 [[ $(json 'd["server_id"]' <<<"$pulled") != "$server_id" ]] || fail "server_id was not renewed"
 
-say "without a key, photos keep no name"
-answer=$(curl -fsS --max-time 10 -X POST -H "Authorization: Bearer $token" "$base/api/v1/photos/$photo/name")
-[[ $(json 'd["status"]' <<<"$answer") == off ]] || fail "naming: $answer"
+say "without a key, photos get no name"
+printf '\xff\xd8\xff smoke \xff\xd9' >"$tmp/photo.jpg"
+answer=$(curl -fsS --max-time 10 -H "Authorization: Bearer $token" -H "Content-Type: image/jpeg" \
+  --data-binary "@$tmp/photo.jpg" "$base/api/v1/photo-name")
+[[ $(json 'd["status"]' <<<"$answer") == unavailable ]] || fail "naming: $answer"
 
 echo "SMOKE PASSED"

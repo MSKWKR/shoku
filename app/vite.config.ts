@@ -27,21 +27,32 @@ function csp(): Plugin {
   }
 }
 
-export default defineConfig({
+/** The public test page: its own name, and not for search engines. */
+function demo(): Plugin {
+  return {
+    name: 'shoku-demo',
+    transformIndexHtml: (html) => ({
+      html: html.replaceAll('買菜清單', DEMO_NAME),
+      tags: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' }, injectTo: 'head' }],
+    }),
+  }
+}
+
+const DEMO_NAME = '測試清單'
+
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     csp(),
+    mode === 'demo' && demo(),
     VitePWA({
       registerType: 'prompt',
       manifest: {
-        name: '買菜清單',
-        short_name: '買菜清單',
+        name: mode === 'demo' ? DEMO_NAME : '買菜清單',
+        short_name: mode === 'demo' ? DEMO_NAME : '買菜清單',
         lang: 'zh-Hant-TW',
         display: 'standalone',
         orientation: 'portrait',
-        id: '/',
-        start_url: '/',
-        scope: '/',
         theme_color: '#c8b2f3',
         background_color: '#c8b2f3',
         icons: [
@@ -73,4 +84,4 @@ export default defineConfig({
     setupFiles: ['fake-indexeddb/auto'],
     env: { TZ: 'Asia/Taipei' },
   },
-})
+}))
