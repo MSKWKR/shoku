@@ -89,7 +89,6 @@ def test_joining_keeps_a_larger_quantity_and_survives_a_repeated_push(client):
     [
         {"done": 1},
         {"removed": 1, "removed_at": NEW},
-        {"photo": "00000000-0000-4000-8000-000000000001"},
         {"name": "鮮奶油"},
     ],
 )
@@ -107,12 +106,6 @@ def test_buying_again_after_it_was_bought_makes_a_new_item(client):
     again = item(name="鮮奶")
     sync(client, again)
     assert stored(client)[again["id"]]["removed"] == 0
-
-
-def test_photos_without_a_name_are_not_joined(client):
-    first, second = item(name=""), item(name="")
-    sync(client, first, second)
-    assert [row["removed"] for row in stored(client).values()] == [0, 0]
 
 
 def test_a_new_phone_gets_recently_removed_items_but_not_old_ones(client):

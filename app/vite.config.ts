@@ -9,7 +9,6 @@ function csp(): Plugin {
     "default-src 'self'",
     "connect-src 'self'",
     "img-src 'self' data: blob:",
-    "style-src 'self' 'unsafe-inline'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
@@ -27,21 +26,32 @@ function csp(): Plugin {
   }
 }
 
-export default defineConfig({
+/** The public test page: its own name, and not for search engines. */
+function demo(): Plugin {
+  return {
+    name: 'shoku-demo',
+    transformIndexHtml: (html) => ({
+      html: html.replaceAll('買菜清單', DEMO_NAME).replace('"shoku"', `"${DEMO_NAME}"`),
+      tags: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' }, injectTo: 'head' }],
+    }),
+  }
+}
+
+const DEMO_NAME = '測試清單'
+
+export default defineConfig(({ mode }) => ({
   plugins: [
     react(),
     csp(),
+    mode === 'demo' && demo(),
     VitePWA({
       registerType: 'prompt',
       manifest: {
-        name: 'shoku',
-        short_name: 'shoku',
+        name: mode === 'demo' ? DEMO_NAME : 'shoku',
+        short_name: mode === 'demo' ? DEMO_NAME : 'shoku',
         lang: 'zh-Hant-TW',
         display: 'standalone',
         orientation: 'portrait',
-        id: '/',
-        start_url: '/',
-        scope: '/',
         theme_color: '#c8b2f3',
         background_color: '#c8b2f3',
         icons: [
@@ -73,4 +83,4 @@ export default defineConfig({
     setupFiles: ['fake-indexeddb/auto'],
     env: { TZ: 'Asia/Taipei' },
   },
-})
+}))

@@ -1,50 +1,54 @@
 import { useLiveQuery } from 'dexie-react-hooks'
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { AddView } from './components/AddView'
 import { EditView } from './components/EditView'
 import { ListView } from './components/ListView'
 import { Foot, UndoBar } from './components/parts'
+import { PhotoView } from './components/PhotoView'
 import { RemovedView } from './components/RemovedView'
 import { SettingsView } from './components/SettingsView'
 import { TalkView } from './components/TalkView'
 import { TypeView } from './components/TypeView'
+import { useSingleTaps } from './components/useTaps'
 import { useUpdates } from './components/useUpdates'
 import * as items from './lib/items'
 import type { Undo } from './lib/items'
-import { shrinkPhoto } from './lib/photo'
+import { nameOf, shrinkPhoto, type Look } from './lib/photo'
 import { getSettings, saveSettings } from './lib/settings'
 import { listen, type Talk } from './lib/speech'
+import * as store from './lib/store'
 import { getProblem, requestSync, subscribe, syncNow } from './lib/sync'
 
 type View =
-  | { name: 'list' | 'add' | 'type' | 'talk' | 'removed' | 'settings' }
+  | { name: 'list' | 'add' | 'type' | 'talk' | 'photo' | 'removed' | 'settings' }
   | { name: 'edit' | 'rename'; id: string }
 
 const POLL = 10_000
-// Shaky hands often tap twice: the same thing again within this time does not count.
-const DOUBLE_TAP = 700
 
 export default function App() {
   const settings = useLiveQuery(getSettings)
-  const list = useLiveQuery(items.listItems)
+  const everything = useSyncExternalStore(store.subscribe, store.all)
   const problem = useSyncExternalStore(subscribe, getProblem)
   const [view, setView] = useState<View>({ name: 'list' })
   const [undo, setUndo] = useState<Undo | null>(null)
-  const [fresh, setFresh] = useState<string | null>(null)
   const [dropped, setDropped] = useState<string | null>(null)
   const [talk, setTalk] = useState<Talk>({ state: 'wait', text: '' })
-  const lastTap = useRef({ key: '', at: -Infinity })
+  const [look, setLook] = useState<Look>({ state: 'looking' })
+  const [picture, setPicture] = useState<string | null>(null)
+  // Counts photos, so that a late answer to an earlier one is ignored.
+  const photos = useRef(0)
   const stopTalk = useRef<(() => void) | null>(null)
   const camera = useRef<HTMLInputElement>(null)
   useUpdates()
+  useSingleTaps()
 
   useEffect(() => {
     const run = () => {
       if (document.visibilityState === 'visible') void syncNow()
     }
     run()
-    void items.forgetOld()
+    items.forgetOld()
     void navigator.storage?.persist?.().catch(() => undefined)
     const timer = setInterval(run, POLL)
     document.addEventListener('visibilitychange', run)
@@ -61,8 +65,24 @@ export default function App() {
     if (size) document.documentElement.dataset.size = String(size)
   }, [size])
 
-  if (!settings || !list) return null
-  const { code, person } = settings
+  const person = settings?.person ?? ''
+  /** Offers to undo a change and sends it. The change itself already shows. */
+  const did = useCallback((done: Undo | null) => {
+    if (done) setUndo(done)
+    requestSync()
+  }, [])
+  const toggle = useCallback(
+    (id: string) => {
+      setDropped(id)
+      did(items.toggleBought(id, person))
+    },
+    [did, person],
+  )
+  const edit = useCallback((id: string) => setView({ name: 'edit', id }), [])
+
+  if (!settings) return null
+  const { code } = settings
+  const list = items.listed(everything)
 
   if (!code || !person) {
     return (
@@ -79,20 +99,6 @@ export default function App() {
     )
   }
 
-  function repeated(key: string): boolean {
-    const at = performance.now()
-    if (lastTap.current.key === key && at - lastTap.current.at < DOUBLE_TAP) return true
-    lastTap.current = { key, at }
-    return false
-  }
-
-  /** Runs a change, offers to undo it and sends it. */
-  async function act(change: Promise<Undo | null>) {
-    const done = await change
-    if (done) setUndo(done)
-    requestSync()
-  }
-
   function go(next: View) {
     // iPhones open the keyboard only if the focus moves during the tap itself.
     flushSync(() => setView(next))
@@ -102,7 +108,6 @@ export default function App() {
   }
 
   const goList = () => {
-    setFresh(null)
     setDropped(null)
     go({ name: 'list' })
   }
@@ -119,15 +124,32 @@ export default function App() {
   }
 
   async function takePhoto(file: File) {
-    try {
-      const added = await items.addPhoto(await shrinkPhoto(file), person)
-      setUndo(added.undo)
-      setFresh(added.id)
-      setView({ name: 'list' })
-      requestSync()
-    } catch {
-      setUndo({ text: '這張照片打不開，請再拍一次', steps: [] })
+    const turn = ++photos.current
+    const show = (next: Look) => {
+      if (photos.current === turn) setLook(next)
     }
+    dropPicture()
+    show({ state: 'looking' })
+    setView({ name: 'photo' })
+    try {
+      const jpeg = await shrinkPhoto(file)
+      if (photos.current !== turn) return
+      setPicture(URL.createObjectURL(jpeg))
+      show(await nameOf(code, jpeg))
+    } catch {
+      show({ state: 'broken' })
+    }
+  }
+
+  function dropPicture() {
+    if (picture) URL.revokeObjectURL(picture)
+    setPicture(null)
+  }
+
+  function leavePhoto(next: View) {
+    photos.current++
+    dropPicture()
+    go(next)
   }
 
   const item = 'id' in view ? list.find(({ id }) => id === view.id) : undefined
@@ -137,7 +159,8 @@ export default function App() {
     <UndoBar
       undo={undo}
       onUndo={() => {
-        if (undo) void items.undo(undo).then(requestSync)
+        if (undo) items.undo(undo)
+        requestSync()
         setUndo(null)
         setDropped(null)
       }}
@@ -152,17 +175,10 @@ export default function App() {
             items={list}
             person={person}
             problem={problem}
-            fresh={fresh}
             dropped={dropped}
-            onToggle={(id) => {
-              if (repeated(id)) return
-              setDropped(id)
-              void act(items.toggleBought(id, person))
-            }}
-            onEdit={(id) => go({ name: 'edit', id })}
-            onTidy={(ids) => {
-              if (!repeated('tidy')) void act(items.clearBought(ids))
-            }}
+            onToggle={toggle}
+            onEdit={edit}
+            onTidy={(ids) => did(items.clearBought(ids))}
             onRemoved={() => {
               setUndo(null)
               go({ name: 'removed' })
@@ -191,9 +207,7 @@ export default function App() {
               startTalk()
             }}
             onType={() => go({ name: 'type' })}
-            onAdd={(name) => {
-              if (!repeated(name)) void act(items.addItem(name, person))
-            }}
+            onAdd={(name) => did(items.addItem(name, person))}
           />
           {undoBar}
           <Foot onClick={goList}>好了，看清單</Foot>
@@ -204,7 +218,7 @@ export default function App() {
         <TypeView
           renaming={null}
           onDone={(name) => {
-            void act(items.addItem(name, person))
+            did(items.addItem(name, person))
             go({ name: 'add' })
           }}
           onBack={() => go({ name: 'add' })}
@@ -215,12 +229,26 @@ export default function App() {
         <TalkView
           talk={talk}
           onAdd={(name) => {
-            void act(items.addItem(name, person))
+            did(items.addItem(name, person))
             leaveTalk({ name: 'add' })
           }}
           onAgain={startTalk}
           onType={() => leaveTalk({ name: 'type' })}
           onBack={() => leaveTalk({ name: 'add' })}
+        />
+      )}
+
+      {shown === 'photo' && (
+        <PhotoView
+          look={look}
+          picture={picture}
+          onAdd={(name) => {
+            did(items.addItem(name, person))
+            leavePhoto({ name: 'add' })
+          }}
+          onAgain={() => camera.current?.click()}
+          onType={() => leavePhoto({ name: 'type' })}
+          onBack={() => leavePhoto({ name: 'add' })}
         />
       )}
 
@@ -230,11 +258,12 @@ export default function App() {
             item={item}
             onQty={(by) => {
               setUndo(null)
-              void items.changeQty(item.id, by).then(requestSync)
+              items.changeQty(item.id, by)
+              requestSync()
             }}
             onRename={() => go({ name: 'rename', id: item.id })}
             onRemove={() => {
-              void act(items.removeItem(item))
+              did(items.removeItem(item))
               goList()
             }}
           />
@@ -246,7 +275,7 @@ export default function App() {
         <TypeView
           renaming={item.name}
           onDone={(name) => {
-            void act(items.rename(item.id, name))
+            did(items.rename(item.id, name))
             go({ name: 'edit', id: item.id })
           }}
           onBack={() => go({ name: 'edit', id: item.id })}
@@ -256,9 +285,8 @@ export default function App() {
       {shown === 'removed' && (
         <>
           <RemovedView
-            onPutBack={(gone) => {
-              if (!repeated(gone.id)) void act(items.putBack(gone))
-            }}
+            items={items.removedLately(everything)}
+            onPutBack={(gone) => did(items.putBack(gone))}
           />
           {undoBar}
           <Foot onClick={goList}>好了，看清單</Foot>

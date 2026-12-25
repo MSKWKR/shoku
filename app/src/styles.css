@@ -41,7 +41,6 @@ h1 { margin: 0; font-size: 2.2rem; font-weight: 700; line-height: 1.2; }
   position: absolute; bottom: 2.35rem; left: calc(.45rem + var(--x) * 4.95rem); width: 2.4rem; height: 2.4rem;
   font-size: 2.1rem; line-height: 2.4rem; background: none; transform: rotate(var(--r));
 }
-.goods .pic.photo img { border-radius: .4rem; }
 .goods .drop { animation: drop .5s cubic-bezier(.3, 0, .5, 1.3); }
 @keyframes drop { from { transform: translateY(-3.5rem) rotate(0); opacity: 0; } }
 
@@ -63,7 +62,6 @@ ul { list-style: none; margin: 0; padding: .6rem .5rem; }
   font: 400 2.5rem/4rem "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; text-align: center;
 }
 .pic svg { display: block; width: 68%; height: 100%; margin: auto; }
-.pic img { display: block; width: 100%; height: 100%; object-fit: cover; border-radius: inherit; }
 .words { min-width: 0; }
 .name { display: block; font-size: 2rem; line-height: 1.2; overflow-wrap: anywhere; }
 .note { display: block; margin-top: .1rem; font-size: 1.3rem; color: var(--muted); }
@@ -138,6 +136,7 @@ h2 { margin: 0; padding: 1.4rem 1.1rem .6rem; font-size: 1.7rem; font-weight: 70
 .mic { width: 9rem; height: 9rem; margin: 1.4rem auto 1.6rem; padding: 2.1rem; border-radius: 50%; background: var(--ink); color: var(--field); }
 .mic svg { width: 100%; height: 100%; }
 .mic.live { box-shadow: 0 0 0 1rem var(--field); }
+.snap { display: block; width: 11rem; height: 11rem; margin: 0 auto; border-radius: 1.5rem; object-fit: cover; }
 .heard { min-height: 3rem; font-size: 2.2rem; overflow-wrap: anywhere; }
 .say { font-size: 1.6rem; }
 .card { display: flex; align-items: center; gap: 1.1rem; }
@@ -156,7 +155,6 @@ h2 { margin: 0; padding: 1.4rem 1.1rem .6rem; font-size: 1.7rem; font-weight: 70
   .tick { gap: .5rem; padding-left: .4rem; }
   .box { width: 2.4rem; height: 2.4rem; }
   .row .pic { width: 2.5rem; height: 2.5rem; border-radius: .7rem; font-size: 1.7rem; line-height: 2.5rem; }
-  .row .pic.photo { width: 3.2rem; height: 3.2rem; }
   .edit { min-width: 3.4rem; margin-right: .3rem; padding: 0 .3rem; font-size: 1.25rem; }
   .way { font-size: 1.25rem; }
   .basket { display: none; }

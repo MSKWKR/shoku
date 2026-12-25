@@ -37,7 +37,6 @@ export function pickItem(i: Item): Item {
     done_at: i.done_at,
     removed: i.removed,
     removed_at: i.removed_at,
-    photo: i.photo,
     added_by: i.added_by,
     created_at: i.created_at,
   }

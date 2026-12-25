@@ -55,3 +55,28 @@ def test_bump_is_strictly_later_than_a_future_timestamp():
     assert clock.bump_iso("2999-01-01T00:00:00.999Z") == "2999-01-01T00:00:01.000Z"
     assert clock.bump_iso("2000-01-01T00:00:00.000Z") > "2000-01-01T00:00:00.000Z"
     assert clock.bump_iso("9999-12-31T23:59:59.999Z") == "9999-12-31T23:59:59.999Z"
+
+
+def test_photos_of_version_1_are_really_gone(tmp_path):
+    path = tmp_path / "old.db"
+    old = item(name="鮮奶")
+    with closing(db.connect(path)) as conn:
+        db.migrate(conn)
+        with db.transaction(conn):
+            sync.upsert_item(conn, Item(**old))
+            conn.execute("ALTER TABLE items ADD COLUMN photo TEXT")
+            conn.execute("CREATE INDEX idx_items_photo ON items(photo)")
+            conn.execute("CREATE TABLE photos (id TEXT PRIMARY KEY, jpeg BLOB NOT NULL)")
+            conn.execute("INSERT INTO photos VALUES ('p', ?)", (b"old picture" * 1000,))
+            conn.execute(
+                "INSERT INTO items SELECT 'nameless', '', name_at, qty, qty_at, done, done_by, "
+                "done_at, removed, removed_at, added_by, created_at, rev, 'p' FROM items"
+            )
+            conn.execute("PRAGMA user_version = 1")
+    with closing(db.connect(path)) as conn:
+        before = meta(conn)
+        db.migrate(conn)
+        assert [row["name"] for row in conn.execute("SELECT * FROM items")] == ["鮮奶"]
+        assert sync.get_item(conn, old["id"]).model_dump() == old
+        assert meta(conn) == before
+    assert not any(b"old picture" in file.read_bytes() for file in tmp_path.iterdir())

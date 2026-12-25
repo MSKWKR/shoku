@@ -38,7 +38,7 @@ export function TypeView({ renaming, onDone, onBack }: Props) {
         <div className="hits">
           {hits.slice(0, 3).map((hit) => (
             <button key={hit} onClick={() => onDone(hit)}>
-              <Picture item={{ name: hit }} />
+              <Picture name={hit} />
               {hit}
             </button>
           ))}

@@ -1,43 +1,17 @@
 import json
 import logging
-import uuid
 from contextlib import closing
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
-from shoku import clock, db, photos
+from shoku import clock, db
 from shoku.main import create_app
-from tests.conftest import AUTH, JPEG, item, sync
+from shoku.naming import MAX_PHOTO
+from tests.conftest import AUTH, JPEG
 
 KEY = "sk-ant-test-secret"
-
-
-def url(photo_id, tail=""):
-    return f"/api/v1/photos/{photo_id}{tail}"
-
-
-def upload(client, jpeg=JPEG) -> str:
-    photo_id = str(uuid.uuid4())
-    response = client.put(url(photo_id), content=jpeg)
-    assert (response.status_code, response.content) == (204, b"")
-    return photo_id
-
-
-def test_a_photo_comes_back_as_it_was_sent(client):
-    photo_id = upload(client)
-    response = client.get(url(photo_id))
-    assert (response.status_code, response.content) == (200, JPEG)
-    assert response.headers["content-type"] == "image/jpeg"
-    assert response.headers["x-content-type-options"] == "nosniff"
-
-
-def test_a_photo_never_changes(client):
-    photo_id = upload(client)
-    other = JPEG.replace(b"picture", b"another")
-    assert client.put(url(photo_id), content=other).status_code == 204
-    assert client.get(url(photo_id)).content == JPEG
 
 
 @pytest.mark.parametrize(
@@ -46,38 +20,11 @@ def test_a_photo_never_changes(client):
         (b"", 415),
         (b"<svg onload=alert(1)>", 415),
         (JPEG[:-2], 415),
-        (JPEG[:-2] + b"x" * photos.MAX_PHOTO + JPEG[-2:], 413),
+        (JPEG[:-2] + b"x" * MAX_PHOTO + JPEG[-2:], 413),
     ],
 )
 def test_only_small_jpegs_are_accepted(client, content, status):
-    photo_id = uuid.uuid4()
-    assert client.put(url(photo_id), content=content).status_code == status
-    assert client.get(url(photo_id)).status_code == 404
-
-
-def test_unknown_and_malformed_ids(client):
-    assert client.get(url(uuid.uuid4())).status_code == 404
-    assert client.post(url(uuid.uuid4(), "/name")).status_code == 404
-    assert client.get(url("nothing")).status_code == 422
-
-
-def test_photos_are_dropped_30_days_after_their_item(client, settings):
-    kept, recent, gone, orphan = (upload(client) for _ in range(4))
-    old, yesterday = clock.ago_iso(days=31), clock.ago_iso(days=1)
-    sync(
-        client,
-        item(photo=kept),
-        item(photo=recent, removed=1, removed_at=yesterday),
-        item(photo=gone, removed=1, removed_at=old),
-    )
-    with closing(db.connect(settings.db_path)) as conn:
-        conn.execute("UPDATE photos SET created_at = ?", (old,))
-    new = upload(client)
-    status = {name: client.get(url(name)).status_code for name in (kept, recent, gone, orphan, new)}
-    assert list(status.values()) == [200, 200, 404, 404, 200]
-
-
-# --- naming
+    assert client.post("/api/v1/photo-name", content=content).status_code == status
 
 
 class FakeClaude:
@@ -128,17 +75,15 @@ def naming(make_settings, claude):
     return start
 
 
-def ask(client, photo_id) -> dict:
-    response = client.post(url(photo_id, "/name"))
+def ask(client) -> dict:
+    response = client.post("/api/v1/photo-name", content=JPEG)
     assert response.status_code == 200, response.text
     return response.json()
 
 
-def test_a_photo_gets_its_name_once(naming, claude):
+def test_a_photo_gets_a_name(naming, claude):
     with naming() as client:
-        photo_id = upload(client)
-        assert ask(client, photo_id) == {"status": "named", "name": "鮮奶"}
-        assert ask(client, photo_id) == {"status": "named", "name": "鮮奶"}
+        assert ask(client) == {"status": "named", "name": "鮮奶"}
     [(request, sent)] = claude.requests
     assert str(request.url) == "https://api.anthropic.com/v1/messages"
     assert request.headers["authorization"] == f"Bearer {KEY}"
@@ -161,36 +106,32 @@ def test_a_photo_gets_its_name_once(naming, claude):
         "not json",
     ],
 )
-def test_a_doubtful_answer_means_unsure_and_is_not_asked_again(naming, claude, answer):
+def test_a_doubtful_answer_means_unsure(naming, claude, answer):
     claude.answer = answer
     with naming() as client:
-        photo_id = upload(client)
-        assert ask(client, photo_id)["status"] == "unsure"
-        assert ask(client, photo_id)["status"] == "unsure"
-    assert len(claude.requests) == 1
+        assert ask(client) == {"status": "unsure", "name": ""}
 
 
 @pytest.mark.parametrize("reason", ["refusal", "max_tokens"])
 def test_an_unfinished_answer_is_not_used(naming, claude, reason):
     claude.stop_reason = reason
     with naming() as client:
-        assert ask(client, upload(client))["status"] == "unsure"
+        assert ask(client)["status"] == "unsure"
 
 
 def test_quotes_and_line_breaks_are_removed(naming, claude):
     claude.answer = {"sure": True, "name": "「林鳳營\n鮮奶」。"}
     with naming() as client:
-        assert ask(client, upload(client))["name"] == "林鳳營 鮮奶"
+        assert ask(client)["name"] == "林鳳營 鮮奶"
 
 
 @pytest.mark.parametrize("status", [400, 401, 429, 500])
-def test_a_failure_can_be_tried_again(naming, claude, caplog, status):
+def test_a_failure_is_reported_and_can_be_tried_again(naming, claude, caplog, status):
     with naming() as client, caplog.at_level(logging.INFO):
-        photo_id = upload(client)
         claude.status = status
-        assert ask(client, photo_id) == {"status": "later", "name": ""}
+        assert ask(client) == {"status": "unavailable", "name": ""}
         claude.status = 200
-        assert ask(client, photo_id)["status"] == "named"
+        assert ask(client)["status"] == "named"
     assert f"HTTP {status}" in caplog.text
     assert KEY not in caplog.text
     assert "private" not in caplog.text
@@ -198,18 +139,19 @@ def test_a_failure_can_be_tried_again(naming, claude, caplog, status):
 
 def test_the_daily_limit_protects_the_credit(naming, claude, settings):
     with naming(photo_daily_limit=2) as client:
-        first, second, third = (upload(client) for _ in range(3))
-        assert [ask(client, p)["status"] for p in (first, second, third)] == [
-            "named",
-            "named",
-            "later",
-        ]
-        assert ask(client, first)["status"] == "named"
+        assert [ask(client)["status"] for _ in range(3)] == ["named", "named", "unavailable"]
         assert len(claude.requests) == 2
         with closing(db.connect(settings.db_path)) as conn:
             conn.execute("UPDATE naming_calls SET at = ?", (clock.ago_iso(hours=25),))
-        assert ask(client, third)["status"] == "named"
+        assert ask(client)["status"] == "named"
 
 
-def test_without_a_key_photos_stay_photos(client):
-    assert ask(client, upload(client)) == {"status": "off", "name": ""}
+def test_without_a_key_there_are_no_names(client):
+    assert ask(client) == {"status": "unavailable", "name": ""}
+
+
+def test_the_photo_is_not_kept(naming, settings):
+    with naming() as client:
+        ask(client)
+        for path in settings.db_path.parent.iterdir():
+            assert b"picture" not in path.read_bytes()

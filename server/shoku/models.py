@@ -52,8 +52,7 @@ class Item(BaseModel):
     """
 
     id: Id
-    # Empty means "only a photo so far".
-    name: _text(MAX_NAME)
+    name: Annotated[_text(MAX_NAME), Field(min_length=1)]
     name_at: Timestamp
     qty: Annotated[int, Field(strict=True, ge=1, le=MAX_QTY)]
     qty_at: Timestamp
@@ -63,7 +62,6 @@ class Item(BaseModel):
     removed: Flag
     removed_at: Timestamp
     # These never change after the item is added.
-    photo: Id | None
     added_by: _text(MAX_PERSON)
     created_at: Timestamp
 

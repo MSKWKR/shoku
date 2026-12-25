@@ -6,7 +6,7 @@ The interface is in Traditional Chinese (買菜清單) and is meant for iPhones,
 - Add things by picture button, photo, voice or keyboard.
 - Every phone keeps the whole list and works without a connection. Open phones update within about 10 seconds.
 - One server at home, behind Tailscale, serves the app and holds the shared copy. Nothing is public.
-- Photos are named by Claude Haiku. If it is not sure, the item stays a photo.
+- Claude Haiku suggests a name for a photo, which has to be confirmed. The photo itself is not kept.
 
 ## How changes by several people are combined
 
@@ -68,10 +68,11 @@ afterwards add the icon again.
 | Backup now (automatic at 03:00) | `docker compose exec backup python backup.py run` |
 | Update | back up, `git pull`, `docker compose up -d --build` |
 | Update on TrueNAS | click **Update** on the app; it follows `<docker-hub-user>/shoku:latest`. To go back, use `shoku:sha-<commit>` |
+| Go back past a database change | an older version does not open a newer database: use `shoku:sha-<commit>` and restore a backup made before the update |
 | Restore | `docker compose stop shoku backup`, then `docker compose run --rm backup python backup.py restore /backups/<file> --yes`, then `docker compose up -d` |
 | Change the family code | new `SHOKU_TOKEN` in `.env`, `docker compose up -d`, then enter it in 設定 on every phone |
 
-- Backups include the photos and are on the same host as the data. Copy them elsewhere too.
+- Backups are on the same host as the data. Copy them elsewhere too.
 - After a restore, every phone sends its copy again and later changes win. To undo a change made on a phone, use
   找回拿掉的 instead.
 - After a snapshot rollback of the data directory, run `backup.py run` and `restore` on that new backup, so that the
@@ -82,11 +83,16 @@ afterwards add the icon again.
 
 - Everything under `/api/` needs the family code; requests from other origins get 403. The app's own files and
   `/health` need none and hold no data.
-- Photos are cropped and re-encoded on the phone, which removes the location. They are sent to Anthropic to be named,
-  and to nobody else.
+- Photos are cropped and re-encoded on the phone, which removes the location. They go through the server to Anthropic to be
+  named, and are not stored on the phone, on the server or in the backups. Backups made by versions before this one
+  still hold the photos of that time.
 - The daily limit (`SHOKU_PHOTO_DAILY_LIMIT`) and the workspace's spend limit protect the credit.
 - Voice input uses the phone's own speech recognition; Apple may process the sound.
-- The containers run as uid 10001, read-only and without capabilities. The backup container has no network.
+- The server and backup containers run as uid 10001, read-only and without capabilities; backup has no network.
+  Tailscale's container runs as root, but also without capabilities.
+- CI publishes an image only after the tests, Trivy, npm audit, pip-audit, CodeQL and Gitleaks have passed. Every week
+  it also scans the published image again; if that fails, run the CI workflow by hand on `main` to publish a new build.
+- The Tailscale image is made by others: CI lists its HIGH vulnerabilities and fails on CRITICAL ones.
 - A certificate makes the machine's name visible in public certificate logs; the machine itself stays unreachable.
 
 ## Development
@@ -113,9 +119,14 @@ npx playwright install chromium
 npm run e2e          # starts its own servers and a stand-in for Anthropic
 ```
 
+**Test page.** Changes are tried on the public test page before they are merged. It is the real app with a pretend
+server inside (`app/src/lib/demo.ts`), so it holds no list, code or key. To update it, commit and push the result of:
+
+```sh
+deploy/test-site.sh ../grocery-prototype
+```
+
 CI publishes the image from `main`; it needs the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 `bash deploy/smoke.sh` builds the image and tries it out, from the repo root.
-
-**Not tried yet:** a real iPhone, a real Tailscale login, TrueNAS, and naming real photos.
 
 The font is a subset of LINE Seed TW, renamed as its license asks (`app/public/fonts/LICENSE.txt`).
