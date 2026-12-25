@@ -162,7 +162,7 @@ def run_backup(settings: StorageSettings, now: datetime | None = None) -> Path:
             _copy(source, "rw", temp)
             with closing(_open(temp, "ro")) as conn:
                 _verify(conn)
-            temp.chmod(0o640)
+            temp.chmod(0o600)
             _fsync(temp)
             os.replace(temp, final)
         _fsync(directory)
@@ -188,9 +188,11 @@ def _save_current(current: Path, directory: Path) -> Path:
             shutil.copyfile(current, temp)
             wal = Path(f"{current}-wal")
             if wal.is_file():
-                shutil.copyfile(wal, f"{target}-wal")
-                _fsync(Path(f"{target}-wal"))
-        temp.chmod(0o640)
+                wal_target = Path(f"{target}-wal")
+                shutil.copyfile(wal, wal_target)
+                wal_target.chmod(0o600)
+                _fsync(wal_target)
+        temp.chmod(0o600)
         _fsync(temp)
         os.replace(temp, target)
     _fsync(directory)
@@ -207,7 +209,7 @@ def _keep_ownership(staged: Path, database: Path) -> None:
         raise BackupError(
             f"run restore as the user that owns the database (uid {reference.st_uid})"
         )
-    staged.chmod(stat.S_IMODE(reference.st_mode) if exists else 0o640)
+    staged.chmod(stat.S_IMODE(reference.st_mode) if exists else 0o600)
 
 
 def restore(settings: StorageSettings, source: Path) -> Path | None:

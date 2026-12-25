@@ -1,3 +1,4 @@
+import asyncio
 import json
 import logging
 from contextlib import closing
@@ -8,7 +9,7 @@ from fastapi.testclient import TestClient
 
 from shoku import clock, db
 from shoku.main import create_app
-from shoku.naming import MAX_PHOTO
+from shoku.naming import MAX_CONCURRENT_CALLS, MAX_PHOTO, Namer
 from tests.conftest import AUTH, JPEG
 
 KEY = "sk-ant-test-secret"
@@ -155,3 +156,56 @@ def test_the_photo_is_not_kept(naming, settings):
         ask(client)
         for path in settings.db_path.parent.iterdir():
             assert b"picture" not in path.read_bytes()
+
+
+def test_oversized_chunked_photo_is_rejected_at_photo_limit(client):
+    def chunks():
+        yield JPEG[:-2]
+        for _ in range(MAX_PHOTO // 65536 + 1):
+            yield b"x" * 65536
+        yield JPEG[-2:]
+
+    assert client.post("/api/v1/photo-name", content=chunks()).status_code == 413
+
+
+def test_concurrent_photo_naming_calls_are_capped(make_settings):
+    in_flight = 0
+    peak = 0
+
+    async def slow_claude(request):
+        nonlocal in_flight, peak
+        in_flight += 1
+        peak = max(peak, in_flight)
+        await asyncio.sleep(0.05)
+        in_flight -= 1
+        return httpx2.Response(
+            200,
+            json={
+                "id": "msg_1",
+                "type": "message",
+                "role": "assistant",
+                "model": "claude-haiku-5-5",
+                "content": [{"type": "text", "text": json.dumps({"sure": True, "name": "鮮奶"})}],
+                "stop_reason": "end_turn",
+                "stop_sequence": None,
+                "usage": {"input_tokens": 1, "output_tokens": 1},
+            },
+        )
+
+    async def run():
+        settings = make_settings(anthropic_api_key=KEY)
+        settings.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(db.connect(settings.db_path)) as conn:
+            db.migrate(conn)
+        http = httpx2.AsyncClient(transport=httpx2.MockTransport(slow_claude))
+        namer = Namer(settings, http_client=http)
+        try:
+            calls = [namer.name(JPEG) for _ in range(MAX_CONCURRENT_CALLS + 4)]
+            results = await asyncio.gather(*calls)
+        finally:
+            await namer.close()
+        return results
+
+    results = asyncio.run(run())
+    assert all(r.status == "named" for r in results)
+    assert peak == MAX_CONCURRENT_CALLS

@@ -14,7 +14,7 @@ x-app: &app
   image: ${SHOKU_IMAGE:-shoku-server:local}
   user: "10001:10001"
   read_only: true
-  tmpfs: [/tmp]
+  tmpfs: ["/tmp:noexec,nosuid,nodev,size=16m"]
   mem_limit: 256m
   cpus: 1.0
   pids_limit: 100

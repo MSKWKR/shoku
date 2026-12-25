@@ -103,6 +103,7 @@ def test_backup_during_open_write_is_consistent(storage):
         writer.execute("COMMIT")
 
     assert path.name == "shoku-20260315T120000Z.db"
+    assert path.stat().st_mode & 0o777 == 0o600
     assert items(path) == ["committed"]
     assert query(path, "PRAGMA journal_mode") == ["delete"]
     assert listing(storage.backup_dir) == [path.name]

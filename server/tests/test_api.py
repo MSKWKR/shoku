@@ -1,16 +1,18 @@
+import asyncio
 import json
 import logging
 from contextlib import closing
 
 import pytest
 
-from shoku import db
-from shoku.auth import MAX_BODY
+from shoku import clock, db
+from shoku.auth import MAX_BODY, Guard
 from tests.conftest import AUTH, ORIGIN, TOKEN, body, item, raw_post, sync
 
 PROTECTED = [
     ("POST", "/api/v1/sync"),
     ("POST", "/api/v1/photo-name"),
+    ("GET", "/api"),
     ("GET", "/api/nothing-here"),
     ("POST", "/nothing-here"),
 ]
@@ -50,7 +52,16 @@ def test_rejection_happens_before_the_body_is_read(client):
 
 
 def test_only_the_same_origin_may_call(client):
-    for origin in ("https://evil.example", "null", "", ORIGIN + "/", ORIGIN + ".evil.example"):
+    bad = (
+        "https://evil.example",
+        "null",
+        "",
+        ORIGIN + "/",
+        ORIGIN + ".evil.example",
+        "javascript://testserver",
+        "ftp://testserver",
+    )
+    for origin in bad:
         response = client.post("/api/v1/sync", json=body(), headers={"Origin": origin})
         assert response.status_code == 403, origin
     response = client.post("/api/v1/sync", json=body(), headers={"Origin": ORIGIN})
@@ -98,6 +109,8 @@ BAD_FIELDS = [
     ("created_at", "2026-01-01T24:00:00.000Z"),
     ("created_at", "yesterday"),
     ("created_at", "٢٠٢٦-01-01T00:00:00.000Z"),
+    ("name_at", "9999-12-31T23:59:59.999Z"),
+    ("qty_at", clock.ago_iso(hours=-25)),
     ("qty", 0),
     ("qty", 100),
     ("qty", 1.5),
@@ -167,3 +180,52 @@ def test_internal_errors_reveal_nothing_and_are_logged_without_values(client, se
     assert "request failed: OperationalError" in caplog.text
     assert "private words" not in caplog.text
     assert TOKEN not in caplog.text
+
+
+def test_security_headers_are_sent_on_api_health_and_errors(client):
+    health = client.get("/health")
+    api = client.post("/api/v1/sync", json=body())
+    unauth = client.post("/api/v1/sync", json=body(), headers={"Authorization": "Bearer wrong"})
+    for response in (health, api, unauth):
+        assert response.headers["x-content-type-options"] == "nosniff"
+        assert response.headers["x-frame-options"] == "DENY"
+        assert response.headers["referrer-policy"] == "no-referrer"
+    assert api.headers["cache-control"] == "no-store"
+    assert unauth.headers["cache-control"] == "no-store"
+
+
+def test_public_get_with_a_body_is_rejected_without_reading(client):
+    del client.headers["Authorization"]
+    response = client.request("GET", "/health", content=b"x" * 1024)
+    assert response.status_code == 413
+
+
+def test_slow_request_body_times_out_with_408():
+    async def run():
+        sent = []
+
+        async def app(scope, receive, send):
+            raise AssertionError("app should not run")
+
+        async def stall():
+            await asyncio.sleep(5)
+            return {"type": "http.request", "body": b"", "more_body": False}
+
+        async def send(message):
+            sent.append(message)
+
+        guard = Guard(app, token=TOKEN, body_timeout=0.05)
+        scope = {
+            "type": "http",
+            "method": "POST",
+            "path": "/api/v1/sync",
+            "headers": [
+                (b"host", b"testserver"),
+                (b"authorization", f"Bearer {TOKEN}".encode()),
+            ],
+        }
+        await guard(scope, stall, send)
+        return sent
+
+    messages = asyncio.run(run())
+    assert messages[0]["status"] == 408

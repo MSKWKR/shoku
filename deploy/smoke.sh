@@ -165,7 +165,7 @@ output=$(compose exec -T backup python backup.py run)
 backup_file=$(sed -n 's/^Backup written: //p' <<<"$output")
 [[ $backup_file == /backups/shoku-*.db && -f $tmp/backups/${backup_file##*/} ]] ||
   fail "no backup: $output"
-[[ $(stat -c %a "$tmp/backups/${backup_file##*/}") == 640 ]] || fail "backup mode is not 640"
+[[ $(stat -c %a "$tmp/backups/${backup_file##*/}") == 600 ]] || fail "backup mode is not 600"
 
 say "restore"
 sync "[$(item 1 2026-01-31T09:00:00.000Z)]" >/dev/null

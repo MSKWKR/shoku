@@ -1,5 +1,5 @@
 import { beforeEach, expect, test } from 'vitest'
-import { daysAgoIso } from './clock'
+import { bumpIso, daysAgoIso } from './clock'
 import { db } from './db'
 import * as items from './items'
 import * as store from './store'
@@ -65,6 +65,7 @@ test('a change is always later than the one before, even if a clock was wrong', 
   store.put([makeItem({ id: 'a', qty_at: '2999-01-01T00:00:00.000Z' })])
   items.changeQty('a', 1)
   expect(store.get('a')).toMatchObject({ qty: 2, qty_at: '2999-01-01T00:00:00.001Z' })
+  expect(bumpIso('9999-12-31T23:59:59.999Z')).toBe('9999-12-31T23:59:59.999Z')
 })
 
 test('the quantity stays between 1 and 99', () => {

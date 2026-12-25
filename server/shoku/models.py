@@ -1,7 +1,7 @@
 """Wire shapes. Field names match the SQLite columns and the app's Dexie rows."""
 
 import re
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from typing import Annotated
 
 from pydantic import AfterValidator, BaseModel, Field
@@ -11,6 +11,7 @@ MAX_PERSON = 20
 MAX_QTY = 99
 MAX_ROWS = 1000
 MAX_INT = 2**63 - 1
+MAX_FUTURE_SKEW = timedelta(hours=24)
 
 # Hours stop at 23: newer Python versions also read 24:00, as midnight of the next day.
 _TIMESTAMP = re.compile(
@@ -32,9 +33,11 @@ def _timestamp(value: str) -> str:
     if not _TIMESTAMP.fullmatch(value):
         raise ValueError("must look like 2026-01-31T08:05:09.123Z")
     try:
-        datetime.fromisoformat(value)
+        moment = datetime.fromisoformat(value)
     except ValueError:
         raise ValueError("is not a real date and time") from None
+    if moment > datetime.now(UTC) + MAX_FUTURE_SKEW:
+        raise ValueError("is too far in the future")
     return value
 
 

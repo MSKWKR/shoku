@@ -24,4 +24,6 @@ test-results/
 playwright-report/
 
 # Holds keys once it is filled in
+truenas.yaml
 truenas.filled.yaml
+RUNNING.md

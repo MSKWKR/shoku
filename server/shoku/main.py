@@ -21,6 +21,7 @@ log = logging.getLogger(__name__)
 
 
 def _prepare_database(settings: Settings) -> None:
+    os.umask(0o077)
     path = settings.db_path
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -52,7 +53,11 @@ def create_app(settings: Settings | None = None, *, http_client=None) -> FastAPI
         await namer.close()
 
     app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
-    app.add_middleware(Guard, token=settings.token.get_secret_value())
+    app.add_middleware(
+        Guard,
+        token=settings.token.get_secret_value(),
+        path_limits={"/api/v1/photo-name": MAX_PHOTO},
+    )
 
     @app.exception_handler(RequestValidationError)
     async def invalid(request: Request, exc: RequestValidationError):
