@@ -88,7 +88,11 @@ afterwards add the icon again.
   still hold the photos of that time.
 - The daily limit (`SHOKU_PHOTO_DAILY_LIMIT`) and the workspace's spend limit protect the credit.
 - Voice input uses the phone's own speech recognition; Apple may process the sound.
-- The containers run as uid 10001, read-only and without capabilities. The backup container has no network.
+- The server and backup containers run as uid 10001, read-only and without capabilities; backup has no network.
+  Tailscale's container runs as root, but also without capabilities.
+- CI publishes an image only after the tests, Trivy, npm audit, pip-audit, CodeQL and Gitleaks have passed. Every week
+  it also scans the published image again; if that fails, run the CI workflow by hand on `main` to publish a new build.
+- The Tailscale image is made by others: CI lists its HIGH vulnerabilities and fails on CRITICAL ones.
 - A certificate makes the machine's name visible in public certificate logs; the machine itself stays unreachable.
 
 ## Development

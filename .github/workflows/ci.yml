@@ -6,13 +6,16 @@ on:
     branches: [main]
   schedule:
     - cron: "23 3 * * 1"
+  # Run by hand on main to publish a fresh build with the latest Alpine fixes.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
-# Pushes to main queue in order so an older commit is never published over a newer one.
+# Runs that publish queue in order so an older commit is never published over a newer one.
+# The schedule has its own group: it publishes nothing and must not replace a waiting push.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref }}
+  group: ci-${{ github.event_name == 'schedule' && 'schedule-' || '' }}${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -20,10 +23,8 @@ env:
   NODE_VERSION: "26"
   # Same uv as in server/Dockerfile.
   UV_VERSION: "0.14.0"
-  # Dependabot does not update these image pins; bump tag and digest together by hand.
-  ACTIONLINT_IMAGE: rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
-  GITLEAKS_IMAGE: zricethezav/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
-  TRIVY_IMAGE: aquasec/trivy:0.77.0@sha256:6c905f47039ccead7e05e9c452b9a880e02d5a410d7eb6b70fa71fd9f7f54a36
+  # The scanners, in a file that Dependabot updates.
+  TOOLS: docker compose -f .github/tools/compose.yaml run --rm -T
 
 jobs:
   server:
@@ -138,12 +139,11 @@ jobs:
       # Scans the very archive that gets published.
       - name: Trivy
         run: |
-          docker run --rm -v "$RUNNER_TEMP/image:/scan:ro" \
-            -v "$PWD/.github/trivy-secret.yaml:/trivy-secret.yaml:ro" "$TRIVY_IMAGE" \
-            image --input /scan/shoku-server.tar --secret-config /trivy-secret.yaml \
+          $TOOLS -v "$RUNNER_TEMP/image:/scan:ro" trivy image --input /scan/shoku-server.tar \
+            --secret-config /repo/.github/trivy-secret.yaml \
             --severity MEDIUM,HIGH,CRITICAL --exit-code 1
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         with:
           name: image
           path: ${{ runner.temp }}/image/shoku-server.tar
@@ -160,9 +160,7 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - name: Scan the full history
-        run: |
-          docker run --rm --network none -v "$PWD:/repo:ro" "$GITLEAKS_IMAGE" \
-            git /repo --redact --exit-code 1
+        run: $TOOLS gitleaks git /repo --redact --exit-code 1
 
   codeql:
     name: CodeQL (${{ matrix.language }})
@@ -203,11 +201,39 @@ jobs:
         with:
           persist-credentials: false
       - name: actionlint
-        run: docker run --rm --network none -v "$PWD:/repo:ro" -w /repo "$ACTIONLINT_IMAGE" -color
+        run: $TOOLS actionlint -color
       - name: Actions are pinned to commits
         run: python3 -I .github/scripts/check_pins.py
       - name: Script tests
         run: python3 -B .github/scripts/test_check_sarif.py
+
+  # Not part of the gate: neither image is what this run publishes, and a problem in one must not
+  # hold back a fix. A red run still sends an e-mail.
+  deployed:
+    name: Images in use
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Built by others, so only a newer release can fix them: list HIGH, fail on CRITICAL.
+      - name: Third-party images in compose.yaml
+        run: |
+          images=$(sed -nE 's/^ +image: (.+@sha256:[0-9a-f]{64})$/\1/p' compose.yaml)
+          [[ $images ]]
+          for image in $images; do
+            $TOOLS trivy image --scanners vuln --severity HIGH,CRITICAL "$image"
+            $TOOLS trivy image --quiet --scanners vuln --severity CRITICAL --exit-code 1 "$image"
+          done
+      # What was clean when it was published may not be now. To fix: run this workflow by hand.
+      - name: Published image
+        if: ${{ !cancelled() && github.event_name == 'schedule' }}
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+        run: |
+          $TOOLS trivy image --secret-config /repo/.github/trivy-secret.yaml \
+            --severity MEDIUM,HIGH,CRITICAL --exit-code 1 "$DOCKERHUB_USERNAME/shoku:latest"
 
   gate:
     name: CI gate
@@ -227,7 +253,9 @@ jobs:
   publish:
     name: Publish image to Docker Hub
     needs: [gate, image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && !github.event.repository.fork
+    if: >-
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && github.ref == 'refs/heads/main' && !github.event.repository.fork
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions: {}
@@ -248,7 +276,7 @@ jobs:
           docker load -i "$RUNNER_TEMP/image/shoku-server.tar"
           loaded="shoku-server:$GITHUB_SHA"
           [[ $(docker image inspect -f '{{.Id}}' "$loaded") == "$IMAGE_ID" ]]
-          # TrueNAS follows latest. Pushes to main queue, so that is always the newest build.
+          # TrueNAS follows latest. Publishing runs queue, so that is always the newest build.
           for tag in "sha-$GITHUB_SHA" latest; do
             docker tag "$loaded" "$DOCKERHUB_USERNAME/shoku:$tag"
             docker push "$DOCKERHUB_USERNAME/shoku:$tag"
