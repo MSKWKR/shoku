@@ -149,7 +149,7 @@ export class ApiServer {
     await rm(this.dir, { recursive: true, force: true })
   }
 
-  /** Everything the server holds that is on the list, by name. */
+  /** Everything the server holds that is on the list, by name, in the order it was added. */
   async list(): Promise<Record<string, Item>> {
     const response = await fetch(`${this.url}/api/v1/sync`, {
       method: 'POST',
@@ -158,6 +158,9 @@ export class ApiServer {
     })
     if (!response.ok) throw new Error(`The server answered ${response.status}`)
     const { changes } = (await response.json()) as { changes: { items: Item[] } }
-    return Object.fromEntries(changes.items.filter((i) => !i.removed).map((i) => [i.name, i]))
+    const items = changes.items
+      .filter((i) => !i.removed)
+      .sort((a, b) => a.created_at.localeCompare(b.created_at))
+    return Object.fromEntries(items.map((i) => [i.name, i]))
   }
 }
