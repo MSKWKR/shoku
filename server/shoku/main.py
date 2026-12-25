@@ -2,25 +2,22 @@ import logging
 import os
 import sqlite3
 from contextlib import asynccontextmanager, closing
-from typing import Annotated
 from urllib.parse import quote
 
-from fastapi import FastAPI, Path, Request, Response
+from fastapi import FastAPI, Request
 from fastapi.exception_handlers import http_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException
 
-from shoku import db, photos, sync
+from shoku import db, sync
 from shoku.auth import Guard
 from shoku.config import ConfigError, Settings, load_settings
-from shoku.models import UUID_PATTERN, SyncRequest, SyncResponse
-from shoku.naming import Namer, NamingResponse
+from shoku.models import SyncRequest, SyncResponse
+from shoku.naming import MAX_PHOTO, Namer, NamingResponse, looks_like_jpeg
 from shoku.webapp import WebApp
 
 log = logging.getLogger(__name__)
-
-PhotoId = Annotated[str, Path(pattern=UUID_PATTERN)]
 
 
 def _prepare_database(settings: Settings) -> None:
@@ -89,31 +86,14 @@ def create_app(settings: Settings | None = None, *, http_client=None) -> FastAPI
         with closing(db.connect(settings.db_path)) as conn:
             return sync.run_sync(conn, body)
 
-    @app.put("/api/v1/photos/{photo_id}", status_code=204)
-    async def put_photo(photo_id: PhotoId, request: Request) -> None:
+    @app.post("/api/v1/photo-name")
+    async def photo_name(request: Request) -> NamingResponse:
         jpeg = await request.body()
-        if len(jpeg) > photos.MAX_PHOTO:
+        if len(jpeg) > MAX_PHOTO:
             raise HTTPException(413, "Photo too large")
-        if not photos.looks_like_jpeg(jpeg):
+        if not looks_like_jpeg(jpeg):
             raise HTTPException(415, "Not a JPEG photo")
-        with closing(db.connect(settings.db_path)) as conn:
-            photos.save(conn, photo_id, jpeg)
-
-    @app.get("/api/v1/photos/{photo_id}")
-    def get_photo(photo_id: PhotoId) -> Response:
-        with closing(db.connect(settings.db_path)) as conn:
-            jpeg = photos.load(conn, photo_id)
-        if jpeg is None:
-            raise HTTPException(404, "No such photo")
-        headers = {"Cache-Control": "no-store", "X-Content-Type-Options": "nosniff"}
-        return Response(jpeg, media_type="image/jpeg", headers=headers)
-
-    @app.post("/api/v1/photos/{photo_id}/name")
-    async def name_photo(photo_id: PhotoId) -> NamingResponse:
-        answer = await namer.name(photo_id)
-        if answer is None:
-            raise HTTPException(404, "No such photo")
-        return answer
+        return await namer.name(jpeg)
 
     # Last, so that it only gets what no route above has claimed.
     if settings.app_dir is not None:

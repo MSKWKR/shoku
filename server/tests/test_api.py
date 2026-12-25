@@ -10,9 +10,7 @@ from tests.conftest import AUTH, ORIGIN, TOKEN, body, item, raw_post, sync
 
 PROTECTED = [
     ("POST", "/api/v1/sync"),
-    ("PUT", "/api/v1/photos/00000000-0000-4000-8000-000000000001"),
-    ("GET", "/api/v1/photos/00000000-0000-4000-8000-000000000001"),
-    ("POST", "/api/v1/photos/00000000-0000-4000-8000-000000000001/name"),
+    ("POST", "/api/v1/photo-name"),
     ("GET", "/api/nothing-here"),
     ("POST", "/nothing-here"),
 ]
@@ -112,8 +110,7 @@ BAD_FIELDS = [
     ("removed", None),
     ("id", "not-a-uuid"),
     ("id", "00000000-0000-4000-8000-00000000000A"),
-    ("photo", "../../etc/passwd"),
-    ("photo", ""),
+    ("name", ""),
     ("name", None),
     ("name", "x" * 61),
     ("name", "bad \ud800"),

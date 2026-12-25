@@ -1,15 +1,11 @@
-import { ApiError, call, postJson, type ApiErrorKind } from './api'
-import { bumpIso } from './clock'
-import { db, getMeta, setMeta } from './db'
-import { cleanName } from './items'
+import { ApiError, postJson, type ApiErrorKind } from './api'
 import { merge, pickItem, sameVersion } from './merge'
 import { getSettings } from './settings'
+import * as store from './store'
 import type { Item, StoredItem } from './types'
 
 const BATCH = 500
 const DEBOUNCE = 300
-// The server waits up to 20 seconds, twice, for the photo's name.
-const NAMING_TIMEOUT = 50_000
 
 /** null: the last sync worked. undefined: none has finished yet. */
 export type SyncProblem = ApiErrorKind | null | undefined
@@ -48,8 +44,7 @@ function isItem(value: unknown): boolean {
   return (
     isRecord(value) &&
     [...STRINGS, 'added_by', 'created_at'].every((key) => typeof value[key] === 'string') &&
-    ['qty', 'done', 'removed'].every((key) => Number.isInteger(value[key])) &&
-    (value.photo === null || typeof value.photo === 'string')
+    ['qty', 'done', 'removed'].every((key) => Number.isInteger(value[key]))
   )
 }
 
@@ -68,80 +63,56 @@ function parseResponse(body: unknown): SyncResponse {
   throw new ApiError('server')
 }
 
-const dirtyItems = () => db.items.where('dirty').equals(1).toArray()
+const dirtyItems = () => store.all().filter((item) => item.dirty)
 
 /**
- * Stores one response. A full resync request makes everything here dirty (in the same transaction,
- * so a crash cannot lose it). If it is refused, the old cursor and server id are kept, so that a
- * different server asks again.
+ * Takes in one response. A full resync request makes everything here dirty. If it is refused, the
+ * old position is kept, so that a different server asks again.
  */
-async function apply(response: SyncResponse, sent: StoredItem[], refused: boolean): Promise<void> {
-  await db.transaction('rw', db.items, db.photos, db.meta, async () => {
-    for (const item of sent) {
-      const local = await db.items.get(item.id)
-      // Changed again while the request was under way: that still has to be sent.
-      if (local && sameVersion(local, item)) await db.items.update(item.id, { dirty: 0 })
+function apply(response: SyncResponse, sent: StoredItem[], refused: boolean): void {
+  const changed = new Map<string, StoredItem>()
+  for (const item of sent) {
+    const local = store.get(item.id)
+    // Changed again while the request was under way: that still has to be sent.
+    if (local && sameVersion(local, item)) changed.set(item.id, { ...local, dirty: 0 })
+  }
+  for (const server of response.changes.items) {
+    const local = store.get(server.id)
+    const { item, ahead } = local ? merge(local, server) : { item: pickItem(server), ahead: false }
+    changed.set(item.id, { ...item, dirty: ahead ? 1 : 0 })
+  }
+  if (response.full_resync) {
+    for (const item of store.all()) {
+      changed.set(item.id, { ...(changed.get(item.id) ?? item), dirty: 1 })
     }
-    const pulled = response.changes.items
-    const locals = await db.items.bulkGet(pulled.map((item) => item.id))
-    await db.items.bulkPut(
-      pulled.map((server, index): StoredItem => {
-        const local = locals[index]
-        if (!local) return { ...pickItem(server), dirty: 0, naming: 0 }
-        const { item, ahead } = merge(local, server)
-        return { ...item, dirty: ahead ? 1 : 0, naming: item.name ? 0 : (local.naming ?? 0) }
-      }),
-    )
-    if (!refused) {
-      await setMeta('cursor', response.cursor)
-      await setMeta('server_id', response.server_id)
-    }
-    if (response.full_resync) {
-      await db.items.toCollection().modify({ dirty: 1 })
-      await db.photos.toCollection().modify({ uploaded: 0 })
-    }
-  })
-}
-
-/** Before the items, so that nobody gets an item whose photo is not there yet. */
-async function uploadPhotos(code: string): Promise<void> {
-  for (const photo of await db.photos.where('uploaded').equals(0).toArray()) {
-    try {
-      await call(
-        code,
-        `/api/v1/photos/${photo.id}`,
-        { method: 'PUT', headers: { 'Content-Type': 'image/jpeg' }, body: photo.jpeg },
-        async () => undefined,
-      )
-    } catch (error) {
-      // The server will never take this one; the item itself must still get through.
-      const hopeless = error instanceof ApiError && [413, 415, 422].includes(error.status)
-      if (!hopeless) throw error
-    }
-    await db.photos.update(photo.id, { uploaded: 1 })
+  }
+  const { cursor, server_id } = response
+  // Most answers bring nothing, and then nothing needs drawing or saving.
+  const moved = !refused && cursor !== store.getPosition().cursor
+  if (changed.size > 0 || moved || response.full_resync) {
+    store.put([...changed.values()], refused ? undefined : { cursor, server_id })
   }
 }
 
 /** Sends everything that changed here and fetches what changed elsewhere. */
 async function exchange(code: string): Promise<void> {
-  await uploadPhotos(code)
-  let queue = await dirtyItems()
+  let queue = dirtyItems()
   let resynced = false
   do {
     const sent = queue.splice(0, BATCH)
+    const { cursor: since, server_id } = store.getPosition()
     const body = {
-      since: (await getMeta<number>('cursor')) ?? null,
-      server_id: (await getMeta<string>('server_id')) ?? null,
+      since,
+      server_id,
       changes: { items: sent.map(pickItem) },
     }
     const response = parseResponse(await postJson(code, '/api/v1/sync', body))
-    await apply(response, sent, resynced && response.full_resync)
+    apply(response, sent, resynced && response.full_resync)
     if (response.full_resync) {
       // One resync per run; a second one waits for the next run.
       if (resynced) return requestSync()
       resynced = true
-      await uploadPhotos(code)
-      queue = await dirtyItems()
+      queue = dirtyItems()
     }
   } while (queue.length > 0)
 }
@@ -173,7 +144,6 @@ export function syncNow(): Promise<void> {
         const { code } = await getSettings()
         if (!code) return
         await exchange(code)
-        void photoWork(code)
       } while (again)
       setProblem(null)
     } catch (error) {
@@ -191,67 +161,4 @@ let timer: ReturnType<typeof setTimeout> | undefined
 export function requestSync(): void {
   clearTimeout(timer)
   timer = setTimeout(() => void syncNow(), DEBOUNCE)
-}
-
-let photoRun: Promise<void> | null = null
-
-/** Names and fetches photos beside the sync, so that a slow one never delays a tick. */
-export function photoWork(code: string): Promise<void> {
-  photoRun ??= (async () => {
-    try {
-      await Promise.all([namePhotos(code), fetchPhotos(code)])
-    } catch {
-      // The next sync tries again, and reports the problem if there still is one.
-    } finally {
-      photoRun = null
-    }
-  })()
-  return photoRun
-}
-
-async function namePhotos(code: string): Promise<void> {
-  const waiting = await db.items
-    .where('naming')
-    .above(0)
-    .filter((item) => !!item.photo && !item.name && !item.removed)
-    .toArray()
-  for (const { id, photo } of waiting) {
-    let answer: unknown
-    try {
-      answer = await postJson(code, `/api/v1/photos/${photo}/name`, {}, NAMING_TIMEOUT)
-    } catch (error) {
-      if (!(error instanceof ApiError && error.kind === 'server')) throw error
-    }
-    const status = isRecord(answer) ? answer.status : 'later'
-    const name = isRecord(answer) && typeof answer.name === 'string' ? cleanName(answer.name) : ''
-    await db.transaction('rw', db.items, async () => {
-      const item = await db.items.get(id)
-      // Someone wrote a name in the meantime: theirs stays.
-      if (!item?.naming || item.name) return
-      if (status === 'named' && name) {
-        await db.items.update(id, { name, name_at: bumpIso(item.name_at), naming: 0, dirty: 1 })
-      } else {
-        await db.items.update(id, { naming: status === 'later' ? item.naming - 1 : 0 })
-      }
-    })
-    if (status === 'named') requestSync()
-  }
-}
-
-/** Photos the server does not have (any more). */
-const missing = new Set<string>()
-
-async function fetchPhotos(code: string): Promise<void> {
-  const have = new Set(await db.photos.toCollection().primaryKeys())
-  const items = await db.items.filter((item) => !!item.photo && !item.removed).toArray()
-  for (const { photo } of items) {
-    if (!photo || have.has(photo) || missing.has(photo)) continue
-    try {
-      const jpeg = await call(code, `/api/v1/photos/${photo}`, {}, (r) => r.arrayBuffer())
-      await db.photos.put({ id: photo, jpeg, uploaded: 1 })
-    } catch (error) {
-      if (!(error instanceof ApiError && error.kind === 'server')) throw error
-      if (error.status === 404) missing.add(photo)
-    }
-  }
 }

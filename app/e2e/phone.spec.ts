@@ -43,7 +43,6 @@ test('typing, renaming, buying, undoing and clearing', async ({ phoneOf }) => {
   await expect(phone.page.getByText('都買齊了')).toBeVisible()
   await phone.button('復原').click()
   await expect(phone.thing('大白蘿蔔')).not.toBeChecked()
-  await phone.page.waitForTimeout(750)
   await phone.thing('大白蘿蔔').click()
   await phone.button('收掉買好的東西').click()
   await expect(phone.page.getByText('清單是空的')).toBeVisible()
@@ -51,36 +50,79 @@ test('typing, renaming, buying, undoing and clearing', async ({ phoneOf }) => {
   await expect(phone.thing('大白蘿蔔')).toBeChecked()
 })
 
-test('a shaky double tap counts once', async ({ phoneOf }) => {
+test('a shaky double tap counts once, a change of mind counts', async ({ phoneOf }) => {
   const phone = await phoneOf('媽媽')
   await phone.add('雞蛋')
-  await phone.thing('雞蛋').dblclick()
-  await expect(phone.thing('雞蛋')).toBeChecked()
+  const egg = phone.thing('雞蛋')
+  await egg.dblclick()
+  await expect(egg).toBeChecked()
+  for (const ticked of [false, true, false]) {
+    await phone.page.waitForTimeout(400)
+    await egg.click()
+    await expect(egg).toBeChecked({ checked: ticked, timeout: 200 })
+  }
 })
 
-test('a photo gets a name, and the family sees both', async ({ phoneOf, server }) => {
-  const mother = await phoneOf('媽媽')
-  const son = await phoneOf('小明')
-  await mother.button('＋ 加東西').click()
-  await mother.takePhoto()
-  await expect(mother.thing('醬油')).toBeVisible()
-  await expect.poll(async () => Object.keys(await server.list())).toEqual(['醬油'])
-  await son.look()
-  const picture = son.thing(/醬油/).locator('img')
-  await expect(picture).toBeVisible()
+test('a double tap does not press the button that takes its place', async ({ phoneOf }) => {
+  const phone = await phoneOf('媽媽')
+  for (const [button, heading] of [
+    ['＋ 加東西', '要買什麼？'],
+    ['好了，看清單', '買菜清單'],
+  ]) {
+    await phone.button(button).dblclick()
+    await phone.page.waitForTimeout(400)
+    await expect(phone.heading(heading)).toBeVisible()
+  }
+})
+
+test('quick taps on the quantity all count', async ({ phoneOf }) => {
+  const phone = await phoneOf('媽媽')
+  await phone.add('雞蛋')
+  await phone.button('修改雞蛋').click()
+  await phone.button('多一個').click({ clickCount: 4 })
+  await phone.button('好了').click()
+  await expect(phone.thing(/雞蛋/)).toContainText('數量 5')
+})
+
+test('a photo gets a name, which counts only once confirmed', async ({ phoneOf, server }) => {
+  const phone = await phoneOf('媽媽')
+  await phone.button('＋ 加東西').click()
+  await phone.takePhoto()
+  await expect(phone.page.getByText('醬油')).toBeVisible()
+  const picture = phone.page.locator('main img')
   expect(await picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(480)
+  expect(await server.list()).toEqual({})
+  await phone.button('對，加進清單').click()
+  await expect(phone.page.getByRole('status')).toContainText('加了「醬油」')
+  await phone.button('好了，看清單').click()
+  await expect(phone.thing('醬油')).toBeVisible()
+  await expect(phone.page.locator('main img')).toHaveCount(0)
+  await expect.poll(async () => Object.keys(await server.list())).toEqual(['醬油'])
   expect(server.claude.calls).toBe(1)
 })
 
-test('a photo nobody can name stays a photo', async ({ phoneOf, server }) => {
+test('a photo nobody can name leads to typing or another photo', async ({ phoneOf, server }) => {
   server.claude.answer = { sure: false, name: '' }
   const phone = await phoneOf('媽媽')
   await phone.button('＋ 加東西').click()
   await phone.takePhoto()
-  await expect(phone.thing('看照片')).toBeVisible()
-  await expect(phone.page.getByText('正在看照片…')).toBeHidden()
-  await phone.button('修改照片裡的東西').click()
-  await expect(phone.button('寫上名字')).toBeVisible()
+  await expect(phone.page.getByText('看不出來是什麼')).toBeVisible()
+  server.claude.answer = { sure: true, name: '醬油' }
+  await phone.takePhoto()
+  await expect(phone.page.getByText('醬油')).toBeVisible()
+  await phone.button('不對，我來打字').click()
+  await expect(phone.page.getByRole('textbox')).toBeFocused()
+  expect(await server.list()).toEqual({})
+})
+
+test('a photo without a connection says so', async ({ phoneOf }) => {
+  const phone = await phoneOf('媽媽')
+  await phone.button('＋ 加東西').click()
+  await phone.page.context().setOffline(true)
+  await phone.takePhoto()
+  await expect(phone.page.getByText('沒有連線，現在不能看照片')).toBeVisible()
+  await phone.button('打字').click()
+  await expect(phone.page.getByRole('textbox')).toBeFocused()
 })
 
 test('without speech recognition it points to typing', async ({ phoneOf }) => {

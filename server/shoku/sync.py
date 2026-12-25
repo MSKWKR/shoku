@@ -14,7 +14,7 @@ _GROUPS = (
     ("done_at", ("done", "done_by")),
     ("removed_at", ("removed",)),
 )
-# How long removed items can be put back, and how long their photos are kept.
+# How long removed items can be put back.
 KEEP_REMOVED_DAYS = 30
 
 
@@ -60,7 +60,7 @@ def merge(stored: Item, pushed: Item) -> Item:
 
 def _join_same_name(conn: sqlite3.Connection, item: Item) -> Item:
     """Two people added the same thing: keep the first one, with the larger quantity."""
-    if item.done or item.removed or item.photo or not item.name:
+    if item.done or item.removed:
         return item
     row = conn.execute(
         "SELECT * FROM items WHERE name = ? AND done = 0 AND removed = 0 ORDER BY rev LIMIT 1",

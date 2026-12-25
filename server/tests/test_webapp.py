@@ -1,5 +1,3 @@
-import uuid
-
 import pytest
 from fastapi.testclient import TestClient
 
@@ -38,7 +36,7 @@ def test_updates_are_noticed(web):
 def test_serving_the_app_does_not_open_the_api(web):
     assert web.get("/health").json() == {"status": "ok"}
     assert web.post("/api/v1/sync", json={}).status_code == 401
-    assert web.get(f"/api/v1/photos/{uuid.uuid4()}").status_code == 401
+    assert web.post("/api/v1/photo-name").status_code == 401
     assert web.post("/", json={}).status_code == 401
 
 

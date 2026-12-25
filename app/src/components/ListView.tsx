@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
-import { label } from '../lib/items'
+import { memo, useState, type CSSProperties } from 'react'
 import type { SyncProblem } from '../lib/sync'
 import type { StoredItem } from '../lib/types'
 import { BasketFront, BasketHandle, Check } from './icons'
@@ -15,8 +14,6 @@ interface Props {
   items: StoredItem[]
   person: string
   problem: SyncProblem
-  /** The item to show right away: a photo that was just taken. */
-  fresh: string | null
   /** The item that was ticked last, which falls into the basket. */
   dropped: string | null
   onToggle: (id: string) => void
@@ -27,15 +24,9 @@ interface Props {
 }
 
 export function ListView(props: Props) {
-  const { items, person, problem, fresh, dropped } = props
+  const { items, person, problem, dropped } = props
   // Whatever appears while the list is open was added by someone else, and lights up.
   const [known] = useState(() => new Set(items.map((item) => item.id)))
-  const list = useRef<HTMLUListElement>(null)
-  useEffect(() => {
-    if (fresh) {
-      list.current?.querySelector(`[data-id="${fresh}"]`)?.scrollIntoView({ block: 'nearest' })
-    }
-  }, [fresh])
 
   const bought = items.filter((item) => item.done)
   const left = items.length - bought.length
@@ -58,15 +49,15 @@ export function ListView(props: Props) {
             按下面的「加東西」，把要買的放進來
           </div>
         ) : (
-          <ul ref={list}>
+          <ul>
             {items.map((item) => (
               <Row
                 key={item.id}
                 item={item}
                 person={person}
-                fresh={item.id === fresh || !known.has(item.id)}
-                onToggle={() => props.onToggle(item.id)}
-                onEdit={() => props.onEdit(item.id)}
+                fresh={!known.has(item.id)}
+                onToggle={props.onToggle}
+                onEdit={props.onEdit}
               />
             ))}
           </ul>
@@ -91,34 +82,34 @@ interface RowProps {
   item: StoredItem
   person: string
   fresh: boolean
-  onToggle: () => void
-  onEdit: () => void
+  onToggle: (id: string) => void
+  onEdit: (id: string) => void
 }
 
-function Row({ item, person, fresh, onToggle, onEdit }: RowProps) {
+/** Drawn again only when its own item changes, however long the list is. */
+const Row = memo(function Row({ item, person, fresh, onToggle, onEdit }: RowProps) {
   const notes = []
   if (item.qty > 1) notes.push(`數量 ${item.qty}`)
-  if (item.naming && !item.name) notes.push('正在看照片…')
   if (item.done && item.done_by && item.done_by !== person) notes.push(`${item.done_by}買到了`)
   else if (item.added_by && item.added_by !== person) notes.push(`${item.added_by}加的`)
   return (
     <li className={`row${item.done ? ' done' : ''}${fresh ? ' fresh' : ''}`} data-id={item.id}>
-      <button className="tick" role="checkbox" aria-checked={!!item.done} onClick={onToggle}>
+      <button className="tick" role="checkbox" aria-checked={!!item.done} onClick={() => onToggle(item.id)}>
         <span className="box">
           <Check />
         </span>
-        <Picture item={item} />
+        <Picture name={item.name} />
         <span className="words">
-          <span className="name">{item.name || '看照片'}</span>
+          <span className="name">{item.name}</span>
           {notes.length > 0 && <span className="note">{notes.join('，')}</span>}
         </span>
       </button>
-      <button className="edit" aria-label={`修改${label(item)}`} onClick={onEdit}>
+      <button className="edit" aria-label={`修改${item.name}`} onClick={() => onEdit(item.id)}>
         修改
       </button>
     </li>
   )
-}
+})
 
 const TILT = [-14, 9, -5, 12, -8]
 
@@ -132,7 +123,7 @@ function Basket({ bought, dropped }: { bought: StoredItem[]; dropped: string | n
         {goods.map((item, n) => (
           <Picture
             key={item.id}
-            item={item}
+            name={item.name}
             drop={item.id === dropped}
             style={{ '--x': (n + 0.5) / goods.length, '--r': `${TILT[n]}deg` } as CSSProperties}
           />

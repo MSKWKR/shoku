@@ -4,7 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _SCHEMA = (
     """
@@ -19,7 +19,6 @@ _SCHEMA = (
       done_at    TEXT NOT NULL,
       removed    INTEGER NOT NULL CHECK (removed IN (0, 1)),
       removed_at TEXT NOT NULL,
-      photo      TEXT,
       added_by   TEXT NOT NULL,
       created_at TEXT NOT NULL,
       rev        INTEGER NOT NULL
@@ -27,20 +26,17 @@ _SCHEMA = (
     """,
     "CREATE INDEX idx_items_rev ON items(rev)",
     "CREATE INDEX idx_items_name ON items(name)",
-    "CREATE INDEX idx_items_photo ON items(photo)",
-    # In the database rather than in files, so that one backup holds everything.
-    # answer: NULL = not asked yet, '' = the model was not sure.
-    """
-    CREATE TABLE photos (
-      id         TEXT PRIMARY KEY,
-      jpeg       BLOB NOT NULL,
-      answer     TEXT,
-      created_at TEXT NOT NULL
-    )
-    """,
     # One row per paid request, for the daily limit.
     "CREATE TABLE naming_calls (at TEXT NOT NULL)",
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+)
+
+# Version 1 kept photos. They only ever served to find a name, so they and items without one go.
+_DROP_PHOTOS = (
+    "DELETE FROM items WHERE name = ''",
+    "DROP INDEX idx_items_photo",
+    "ALTER TABLE items DROP COLUMN photo",
+    "DROP TABLE photos",
 )
 
 
@@ -74,12 +70,19 @@ def migrate(conn: sqlite3.Connection) -> None:
     with transaction(conn):
         version = conn.execute("PRAGMA user_version").fetchone()[0]
         if version > SCHEMA_VERSION:
-            raise sqlite3.DatabaseError("database was created by a newer version of SHOKU")
-        if version < 1:
+            raise sqlite3.DatabaseError("database was created by a newer version of shoku")
+        if version == 0:
             for statement in _SCHEMA:
                 conn.execute(statement)
             conn.execute(
                 "INSERT INTO meta (key, value) VALUES ('server_id', ?), ('rev', '0')",
                 (str(uuid.uuid4()),),
             )
-            conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+        elif version == 1:
+            for statement in _DROP_PHOTOS:
+                conn.execute(statement)
+        conn.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+    if version == 1:
+        # Deleted photos stay readable in the file until it is rewritten.
+        conn.execute("VACUUM")
+        conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")

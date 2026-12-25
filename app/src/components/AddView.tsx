@@ -44,7 +44,7 @@ export function AddView({ wanted, onPhoto, onTalk, onType, onAdd }: Props) {
                   aria-label={on ? `${name}，已在清單上` : name}
                   onClick={() => onAdd(name)}
                 >
-                  <Picture item={{ name }} />
+                  <Picture name={name} />
                   {name}
                   {on && (
                     <span className="badge">

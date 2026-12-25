@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "lint": "eslint .",
+    "build:demo": "vite build --mode demo --base /grocery-prototype/ --outDir test-results/demo --emptyOutDir",
     "preview": "vite preview",
     "e2e": "vite build --outDir test-results/dist --emptyOutDir && playwright test"
   },

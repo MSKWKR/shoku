@@ -1,11 +1,15 @@
-// Test support only (imported by *.test.ts): an in-memory server that follows the sync contract.
+// For *.test.ts and the test page (demo.ts), never in the real app: an in-memory server that
+// follows the sync contract.
 import { db } from './db'
 import { merge, pickItem } from './merge'
+import { load, saved } from './store'
 import type { Item, StoredItem } from './types'
 
 export async function resetDb(): Promise<void> {
+  await saved()
   await db.delete()
   await db.open()
+  await load()
 }
 
 const OLD = '2026-01-01T00:00:00.000Z'
@@ -22,11 +26,9 @@ export function makeItem(patch: Partial<StoredItem> = {}): StoredItem {
     done_at: OLD,
     removed: 0,
     removed_at: OLD,
-    photo: null,
     added_by: '媽媽',
     created_at: OLD,
     dirty: 0,
-    naming: 0,
     ...patch,
   }
 }
@@ -41,7 +43,6 @@ export class FakeServer {
   serverId: string = crypto.randomUUID()
   rev = 0
   items = new Map<string, { item: Item; rev: number }>()
-  photos = new Map<string, ArrayBuffer>()
   syncs: SyncBody[] = []
   requests: string[] = []
   naming: unknown = { status: 'named', name: '鮮奶' }
@@ -53,7 +54,6 @@ export class FakeServer {
     this.serverId = crypto.randomUUID()
     this.rev = 0
     this.items.clear()
-    this.photos.clear()
   }
 
   put(item: Item): void {
@@ -70,14 +70,8 @@ export class FakeServer {
 
   private answer(path: string, init: RequestInit): Response {
     if (path === '/api/v1/sync') return Response.json(this.sync(JSON.parse(String(init.body))))
-    const id = path.split('/')[4]
-    if (init.method === 'PUT') {
-      this.photos.set(id, init.body as ArrayBuffer)
-      return new Response(null, { status: 204 })
-    }
-    const photo = this.photos.get(id)
-    if (!photo) return new Response(null, { status: 404 })
-    return path.endsWith('/name') ? Response.json(this.naming) : new Response(photo)
+    if (path === '/api/v1/photo-name') return Response.json(this.naming)
+    return new Response(null, { status: 404 })
   }
 
   private sync(body: SyncBody) {
