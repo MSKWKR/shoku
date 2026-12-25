@@ -67,6 +67,7 @@ afterwards add the icon again.
 |---|---|
 | Backup now (automatic at 03:00) | `docker compose exec backup python backup.py run` |
 | Update | back up, `git pull`, `docker compose up -d --build` |
+| Update on TrueNAS | click **Update** on the app; it follows `<docker-hub-user>/shoku:latest`. To go back, use `shoku:sha-<commit>` |
 | Restore | `docker compose stop shoku backup`, then `docker compose run --rm backup python backup.py restore /backups/<file> --yes`, then `docker compose up -d` |
 | Change the family code | new `SHOKU_TOKEN` in `.env`, `docker compose up -d`, then enter it in 設定 on every phone |
 
@@ -112,6 +113,7 @@ npx playwright install chromium
 npm run e2e          # starts its own servers and a stand-in for Anthropic
 ```
 
+CI publishes the image from `main`; it needs the secrets `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN`.
 `bash deploy/smoke.sh` builds the image and tries it out, from the repo root.
 
 **Not tried yet:** a real iPhone, a real Tailscale login, TrueNAS, and naming real photos.
