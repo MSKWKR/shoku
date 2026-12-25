@@ -1,0 +1,1 @@
+"""Family grocery list server."""

@@ -1,0 +1,24 @@
+# Build context is the repo root; the image needs only app/ and server/.
+*
+!app
+!server
+
+# Re-exclude what must never reach the image (these also apply inside app/ and server/)
+**/.env
+**/.env.*
+**/.git
+**/.venv
+**/venv
+**/data
+**/__pycache__
+**/*.py[cod]
+**/.pytest_cache
+**/.ruff_cache
+**/*.db
+**/*.db-*
+server/tests
+app/e2e
+**/node_modules
+**/dist
+**/test-results
+**/playwright-report

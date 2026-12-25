@@ -1,0 +1,28 @@
+# Image digests pinned in workflows/ci.yml (env: *_IMAGE) are not covered; bump those by hand.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /app
+    schedule:
+      interval: weekly
+    # typescript-eslint supports TypeScript <6.1.0 only; a newer one makes the whole update job fail.
+    # Remove this once its peer range allows 7. Security updates are not affected.
+    ignore:
+      - dependency-name: typescript
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+  - package-ecosystem: uv
+    directory: /server
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker
+    directory: /server
+    schedule:
+      interval: weekly
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule:
+      interval: weekly
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
