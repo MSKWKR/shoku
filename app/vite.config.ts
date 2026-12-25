@@ -34,8 +34,8 @@ export default defineConfig({
     VitePWA({
       registerType: 'prompt',
       manifest: {
-        name: '買菜清單',
-        short_name: '買菜清單',
+        name: 'shoku',
+        short_name: 'shoku',
         lang: 'zh-Hant-TW',
         display: 'standalone',
         orientation: 'portrait',
