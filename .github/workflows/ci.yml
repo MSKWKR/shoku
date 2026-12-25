@@ -34,8 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # 3.12 is server/.python-version, 3.13 is what the image runs.
-        python: ["3.12", "3.13"]
+        # 3.12 is server/.python-version, 3.15 is what the image runs.
+        python: ["3.12", "3.15"]
     defaults:
       run:
         working-directory: server
