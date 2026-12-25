@@ -31,7 +31,7 @@ function demo(): Plugin {
   return {
     name: 'shoku-demo',
     transformIndexHtml: (html) => ({
-      html: html.replaceAll('買菜清單', DEMO_NAME),
+      html: html.replaceAll('買菜清單', DEMO_NAME).replace('"shoku"', `"${DEMO_NAME}"`),
       tags: [{ tag: 'meta', attrs: { name: 'robots', content: 'noindex' }, injectTo: 'head' }],
     }),
   }
@@ -47,8 +47,8 @@ export default defineConfig(({ mode }) => ({
     VitePWA({
       registerType: 'prompt',
       manifest: {
-        name: mode === 'demo' ? DEMO_NAME : '買菜清單',
-        short_name: mode === 'demo' ? DEMO_NAME : '買菜清單',
+        name: mode === 'demo' ? DEMO_NAME : 'shoku',
+        short_name: mode === 'demo' ? DEMO_NAME : 'shoku',
         lang: 'zh-Hant-TW',
         display: 'standalone',
         orientation: 'portrait',
