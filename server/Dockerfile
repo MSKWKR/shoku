@@ -24,7 +24,7 @@ FROM base
 RUN apk upgrade --no-cache \
     && apk add --no-cache tzdata \
     && python -m pip uninstall -y pip \
-    && rm -rf /usr/local/lib/python3.13/ensurepip \
+    && rm -rf /usr/local/lib/python3.*/ensurepip \
     && mkdir /data /backups \
     && chown 10001:10001 /data /backups
 ENV PATH=/app/.venv/bin:$PATH \

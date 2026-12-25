@@ -1,10 +1,13 @@
-# Image digests pinned in workflows/ci.yml (env: *_IMAGE) are not covered; bump those by hand.
+# cooldown: a hijacked release is usually found within days. Security updates do not wait.
+# Images get no security updates, only these, so they keep GitHub's default of 3 days.
 version: 2
 updates:
   - package-ecosystem: npm
     directory: /app
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     # typescript-eslint supports TypeScript <6.1.0 only; a newer one makes the whole update job fail.
     # Remove this once its peer range allows 7. Security updates are not affected.
     ignore:
@@ -14,15 +17,21 @@ updates:
     directory: /server
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
   - package-ecosystem: docker
     directory: /server
     schedule:
       interval: weekly
   - package-ecosystem: docker-compose
-    directory: /
+    directories:
+      - /
+      - /.github/tools
     schedule:
       interval: weekly
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7

@@ -9,7 +9,6 @@ function csp(): Plugin {
     "default-src 'self'",
     "connect-src 'self'",
     "img-src 'self' data: blob:",
-    "style-src 'self' 'unsafe-inline'",
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'none'",
